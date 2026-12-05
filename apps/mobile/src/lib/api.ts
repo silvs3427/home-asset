@@ -2367,14 +2367,19 @@ export async function aiConfirmSuggestedManuals(
 ): Promise<{
   documents: PublicDocument[];
   storedManualCount: number;
+  /** Draft manual ids that landed in the vault this confirm. */
+  savedManualIds: string[];
   failed: Array<{ id: string; title: string; reason: string }>;
   warrantyApplied: boolean;
   privacy: { writes: boolean; confirmedByUser: boolean; note: string };
 }> {
   if (useCloud()) {
-    const { getManualsDraft, forgetManualsDraft, invokeAiAssist } = await import(
-      "./aiEdge"
-    );
+    const {
+      getManualsDraft,
+      forgetManualsDraft,
+      rememberManualsDraft,
+      invokeAiAssist,
+    } = await import("./aiEdge");
     const { cloudCreateDocumentFromBytes, cloudUpdateAsset } = await import(
       "./cloud"
     );
@@ -2398,104 +2403,160 @@ export async function aiConfirmSuggestedManuals(
         { title: m.title, sourceUrl: m.sourceUrl, kind: m.kind },
       ]),
     );
-    const documents: PublicDocument[] = [];
-    const failed: Array<{ id: string; title: string; reason: string }> = [];
+    // Preserve order; drop duplicate checkbox ids so each suggestion runs once.
+    const selectedUnique: string[] = [];
+    const seenSelected = new Set<string>();
+    for (const id of input.selectedManualIds) {
+      if (seenSelected.has(id)) continue;
+      seenSelected.add(id);
+      selectedUnique.push(id);
+    }
 
-    for (const manualId of input.selectedManualIds) {
+    const documents: PublicDocument[] = [];
+    const savedManualIds: string[] = [];
+    const failed: Array<{ id: string; title: string; reason: string }> = [];
+    const accounted = new Set<string>();
+
+    // Process EVERY checked id sequentially. Never abort the loop on one
+    // success/failure — mid-loop throws used to skip the rest silently.
+    for (const manualId of selectedUnique) {
       const meta = metaById.get(manualId);
       const title = meta?.title || manualId;
-      const sourceUrl = meta?.sourceUrl?.trim() || "";
-      const docType = vaultDocTypeForKind(meta?.kind);
-      const textContent = held.manualContents[manualId];
-      const isLinkStub =
-        typeof textContent === "string" &&
-        (/Not fetched automatically/i.test(textContent) ||
-          /Link suggested by HomeAsset/i.test(textContent));
+      try {
+        const sourceUrl = meta?.sourceUrl?.trim() || "";
+        const docType = vaultDocTypeForKind(meta?.kind);
+        const textContent = held.manualContents[manualId];
+        const isLinkStub =
+          typeof textContent === "string" &&
+          (/Not fetched automatically/i.test(textContent) ||
+            /Link suggested by HomeAsset/i.test(textContent));
 
-      // Prefer real PDF download when we have a public https source URL.
-      const canFetchUrl =
-        !!sourceUrl &&
-        /^https:\/\//i.test(sourceUrl) &&
-        !isUnfetchableManualUrl(sourceUrl);
-      // Other draft https URLs (grounding alternates) if the primary is hotlink-blocked.
-      const alternateUrls = held.manuals
-        .filter((m) => m.id !== manualId)
-        .map((m) => m.sourceUrl?.trim() || "")
-        .filter(
-          (u) =>
-            !!u &&
-            /^https:\/\//i.test(u) &&
-            !isUnfetchableManualUrl(u) &&
-            u.toLowerCase() !== sourceUrl.toLowerCase(),
-        )
-        .slice(0, 6);
-      if (canFetchUrl) {
-        try {
-          const fetched = await invokeAiAssist<{
-            ok: boolean;
-            document?: PublicDocument;
-            reason?: string;
-            code?: string;
-            fetchCode?: string;
-          }>("fetch-manual", {
-            propertyId,
-            sourceUrl,
-            title,
-            assetId: input.assetId,
-            docType,
-            alternateUrls,
-          });
-          if (fetched.ok && fetched.document) {
-            documents.push(fetched.document);
-            continue;
-          }
-          // Fetch failed — fall through to catalog text only if it is real content.
-          if (!(textContent && !isLinkStub)) {
-            failed.push({
-              id: manualId,
+        // Prefer real PDF download when we have a public https source URL.
+        const canFetchUrl =
+          !!sourceUrl &&
+          /^https:\/\//i.test(sourceUrl) &&
+          !isUnfetchableManualUrl(sourceUrl);
+
+        // Do NOT pass other checked suggestions as alternateUrls — that can
+        // store a sibling's PDF under this title, then fail the sibling on the
+        // second CDN hit (looks like "only some of my checks saved").
+        // Unselected draft rows may still be tried as grounding fallbacks.
+        const selectedUrlKeys = new Set(
+          selectedUnique
+            .map((id) => metaById.get(id)?.sourceUrl?.trim().toLowerCase() || "")
+            .filter(Boolean),
+        );
+        const alternateUrls = held.manuals
+          .filter((m) => m.id !== manualId && !seenSelected.has(m.id))
+          .map((m) => m.sourceUrl?.trim() || "")
+          .filter(
+            (u) =>
+              !!u &&
+              /^https:\/\//i.test(u) &&
+              !isUnfetchableManualUrl(u) &&
+              u.toLowerCase() !== sourceUrl.toLowerCase() &&
+              !selectedUrlKeys.has(u.toLowerCase()),
+          )
+          .slice(0, 6);
+
+        let stored = false;
+        if (canFetchUrl) {
+          try {
+            const fetched = await invokeAiAssist<{
+              ok: boolean;
+              document?: PublicDocument;
+              reason?: string;
+              code?: string;
+              fetchCode?: string;
+            }>("fetch-manual", {
+              propertyId,
+              sourceUrl,
               title,
-              reason:
-                fetched.reason?.trim() ||
-                "That source was not a downloadable PDF. Nothing was stored for this one.",
+              assetId: input.assetId,
+              docType,
+              alternateUrls,
             });
-            continue;
-          }
-        } catch (err) {
-          if (!(textContent && !isLinkStub)) {
-            failed.push({
-              id: manualId,
-              title,
-              reason:
-                err instanceof Error
-                  ? err.message
-                  : "Could not download that document.",
-            });
-            continue;
+            if (fetched.ok && fetched.document) {
+              documents.push(fetched.document);
+              savedManualIds.push(manualId);
+              accounted.add(manualId);
+              stored = true;
+            } else if (!(textContent && !isLinkStub)) {
+              failed.push({
+                id: manualId,
+                title,
+                reason:
+                  fetched.reason?.trim() ||
+                  "That source was not a downloadable PDF. Nothing was stored for this one.",
+              });
+              accounted.add(manualId);
+              stored = true;
+            }
+          } catch (err) {
+            if (!(textContent && !isLinkStub)) {
+              failed.push({
+                id: manualId,
+                title,
+                reason:
+                  err instanceof Error
+                    ? err.message
+                    : "Could not download that document.",
+              });
+              accounted.add(manualId);
+              stored = true;
+            }
           }
         }
-      }
 
-      // Catalog / text excerpts only — never store nested link stubs as "manuals".
-      if (textContent && !isLinkStub) {
-        const bytes = new TextEncoder().encode(textContent);
-        const { document } = await cloudCreateDocumentFromBytes(propertyId, {
+        if (stored) continue;
+
+        // Catalog / text excerpts only — never store nested link stubs as "manuals".
+        if (textContent && !isLinkStub) {
+          const bytes = new TextEncoder().encode(textContent);
+          const { document } = await cloudCreateDocumentFromBytes(propertyId, {
+            title,
+            docType,
+            assetId: input.assetId,
+            source: "ai_fetched",
+            mimeType: "text/plain",
+            originalFilename: `${manualId}.txt`,
+            bytes,
+          });
+          documents.push(document);
+          savedManualIds.push(manualId);
+          accounted.add(manualId);
+          continue;
+        }
+
+        failed.push({
+          id: manualId,
           title,
-          docType,
-          assetId: input.assetId,
-          source: "ai_fetched",
-          mimeType: "text/plain",
-          originalFilename: `${manualId}.txt`,
-          bytes,
+          reason:
+            "No downloadable PDF was available for this suggestion. Nothing was stored.",
         });
-        documents.push(document);
-        continue;
+        accounted.add(manualId);
+      } catch (err) {
+        failed.push({
+          id: manualId,
+          title,
+          reason:
+            err instanceof Error
+              ? err.message
+              : "Could not save that document.",
+        });
+        accounted.add(manualId);
       }
+    }
 
+    // Belt-and-suspenders: every checked id must be saved or failed — no silent drops.
+    for (const manualId of selectedUnique) {
+      if (accounted.has(manualId)) continue;
+      const meta = metaById.get(manualId);
       failed.push({
         id: manualId,
-        title,
+        title: meta?.title || manualId,
         reason:
-          "No downloadable PDF was available for this suggestion. Nothing was stored.",
+          "HomeAsset did not finish this document. Nothing was stored for it — try Save again.",
       });
     }
 
@@ -2505,10 +2566,22 @@ export async function aiConfirmSuggestedManuals(
       held.warrantyHint &&
       (held.warrantyHint.term || held.warrantyHint.notes)
     ) {
-      await cloudUpdateAsset(accessToken, propertyId, input.assetId, {
-        warrantyTerm: held.warrantyHint.term,
-      });
-      warrantyApplied = true;
+      try {
+        await cloudUpdateAsset(accessToken, propertyId, input.assetId, {
+          warrantyTerm: held.warrantyHint.term,
+        });
+        warrantyApplied = true;
+      } catch (err) {
+        // Docs already processed — surface warranty failure without undoing them.
+        failed.push({
+          id: "__warranty__",
+          title: "Warranty term",
+          reason:
+            err instanceof Error
+              ? err.message
+              : "Could not apply the warranty term on this asset.",
+        });
+      }
     }
 
     if (
@@ -2516,7 +2589,7 @@ export async function aiConfirmSuggestedManuals(
       failed.length > 0 &&
       !warrantyApplied
     ) {
-      // Keep draft in memory so Save can retry without re-running Find manuals.
+      // Keep full draft so Save can retry every checked doc.
       throw new ApiError(
         failed.length === 1
           ? failed[0]!.reason
@@ -2526,11 +2599,36 @@ export async function aiConfirmSuggestedManuals(
       );
     }
 
-    forgetManualsDraft(input.draftId);
+    const failedDocIds = new Set(
+      failed.filter((f) => f.id !== "__warranty__").map((f) => f.id),
+    );
+    if (failedDocIds.size > 0) {
+      // Keep only unsaved suggestions so retry does not duplicate vault files.
+      const remainingManuals = held.manuals.filter((m) =>
+        failedDocIds.has(m.id),
+      );
+      const remainingContents: Record<string, string> = {};
+      for (const m of remainingManuals) {
+        const body = held.manualContents[m.id];
+        if (typeof body === "string") remainingContents[m.id] = body;
+      }
+      rememberManualsDraft(input.draftId, {
+        propertyId: held.propertyId,
+        assetId: held.assetId,
+        manufacturer: held.manufacturer,
+        model: held.model,
+        manuals: remainingManuals,
+        manualContents: remainingContents,
+        warrantyHint: warrantyApplied ? null : held.warrantyHint,
+      });
+    } else {
+      forgetManualsDraft(input.draftId);
+    }
 
     return {
       documents,
       storedManualCount: documents.length,
+      savedManualIds,
       failed,
       warrantyApplied,
       privacy: {

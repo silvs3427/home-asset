@@ -122,25 +122,51 @@ export default function SuggestManualsScreen() {
       if (res.warrantyApplied) {
         parts.push("applied warranty term on the asset");
       }
+      const docFailures = res.failed.filter((f) => f.id !== "__warranty__");
       const failLines = res.failed
         .map((f) => `• ${f.title}: ${f.reason}`)
         .join("\n");
 
-      // Always surface download failures — never navigate away as if files saved.
+      // Always surface per-doc failures — never navigate away as if every check saved.
       if (res.failed.length > 0) {
         if (res.storedManualCount > 0 || res.warrantyApplied) {
-          setDraft(null);
+          // Keep failed rows on screen for retry (draft pruned server-side).
+          if (docFailures.length > 0 && draft) {
+            const failIds = new Set(docFailures.map((f) => f.id));
+            const remaining = draft.manuals.filter((m) => failIds.has(m.id));
+            setDraft({
+              ...draft,
+              manuals: remaining,
+              warrantyHint: res.warrantyApplied ? null : draft.warrantyHint,
+            });
+            const nextSelected: Record<string, boolean> = {};
+            for (const m of remaining) nextSelected[m.id] = true;
+            setSelected(nextSelected);
+            if (res.warrantyApplied) setApplyWarrantyHint(false);
+          } else {
+            setDraft(null);
+          }
           Alert.alert(
-            res.storedManualCount > 0 ? "Some docs saved" : "Docs not saved",
+            res.storedManualCount > 0
+              ? "Some docs saved"
+              : "Docs not saved",
             (parts.length > 0 ? `${parts.join("; ")}. ` : "") +
-              `${res.failed.length} document${res.failed.length === 1 ? "" : "s"} could not be downloaded — nothing fake was stored:\n` +
+              `${res.failed.length} could not be saved — nothing fake was stored for those:\n` +
               failLines,
-            [
-              {
-                text: "OK",
-                onPress: () => router.replace(`/assets/${assetId}`),
-              },
-            ],
+            docFailures.length > 0
+              ? [
+                  { text: "Try failed again" },
+                  {
+                    text: "Done",
+                    onPress: () => router.replace(`/assets/${assetId}`),
+                  },
+                ]
+              : [
+                  {
+                    text: "OK",
+                    onPress: () => router.replace(`/assets/${assetId}`),
+                  },
+                ],
           );
           return;
         }
