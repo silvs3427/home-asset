@@ -113,7 +113,6 @@ export default function SuggestManualsScreen() {
           applyWarrantyHint: applyWarrantyHint && hasWarrantyHint,
         },
       );
-      setDraft(null);
       const parts: string[] = [];
       if (res.storedManualCount > 0) {
         parts.push(
@@ -123,27 +122,75 @@ export default function SuggestManualsScreen() {
       if (res.warrantyApplied) {
         parts.push("applied warranty term on the asset");
       }
-      if (res.failed.length > 0 && res.storedManualCount > 0) {
-        Alert.alert(
-          "Some docs saved",
-          `${parts.join("; ")}. ` +
-            `${res.failed.length} could not be downloaded:\n` +
-            res.failed.map((f) => `• ${f.title}: ${f.reason}`).join("\n"),
-          [
-            {
-              text: "OK",
-              onPress: () => router.replace(`/assets/${assetId}`),
-            },
-          ],
+      const docFailures = res.failed.filter((f) => f.id !== "__warranty__");
+      const failLines = res.failed
+        .map((f) => `• ${f.title}: ${f.reason}`)
+        .join("\n");
+
+      // Always surface per-doc failures — never navigate away as if every check saved.
+      if (res.failed.length > 0) {
+        if (res.storedManualCount > 0 || res.warrantyApplied) {
+          // Keep failed rows on screen for retry (draft pruned server-side).
+          if (docFailures.length > 0 && draft) {
+            const failIds = new Set(docFailures.map((f) => f.id));
+            const remaining = draft.manuals.filter((m) => failIds.has(m.id));
+            setDraft({
+              ...draft,
+              manuals: remaining,
+              warrantyHint: res.warrantyApplied ? null : draft.warrantyHint,
+            });
+            const nextSelected: Record<string, boolean> = {};
+            for (const m of remaining) nextSelected[m.id] = true;
+            setSelected(nextSelected);
+            if (res.warrantyApplied) setApplyWarrantyHint(false);
+          } else {
+            setDraft(null);
+          }
+          Alert.alert(
+            res.storedManualCount > 0
+              ? "Some docs saved"
+              : "Docs not saved",
+            (parts.length > 0 ? `${parts.join("; ")}. ` : "") +
+              `${res.failed.length} could not be saved — nothing fake was stored for those:\n` +
+              failLines,
+            docFailures.length > 0
+              ? [
+                  { text: "Try failed again" },
+                  {
+                    text: "Done",
+                    onPress: () => router.replace(`/assets/${assetId}`),
+                  },
+                ]
+              : [
+                  {
+                    text: "OK",
+                    onPress: () => router.replace(`/assets/${assetId}`),
+                  },
+                ],
+          );
+          return;
+        }
+        // All selected docs failed and nothing else wrote — stay here, keep draft.
+        setError(
+          res.failed.length === 1
+            ? res.failed[0]!.reason
+            : `None of the selected docs could be saved.\n${failLines}`,
         );
-      } else if (res.storedManualCount > 0 || res.warrantyApplied) {
+        return;
+      }
+
+      setDraft(null);
+      if (res.storedManualCount > 0 || res.warrantyApplied) {
         setSavedMsg(parts.join("; ") + ".");
         router.replace(`/assets/${assetId}`);
       } else if (selectedIds.length === 0 && !applyWarrantyHint) {
         setSavedMsg("Nothing selected — asset kept as-is.");
         router.replace(`/assets/${assetId}`);
       } else {
-        router.replace(`/assets/${assetId}`);
+        // Selected something but nothing stored and no failure list — show, don't vanish.
+        setError(
+          "Nothing was saved to this home’s ledger. Try again or upload the PDF on the asset.",
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Confirm failed.");
