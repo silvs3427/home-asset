@@ -2372,18 +2372,22 @@ export async function aiConfirmSuggestedManuals(
   privacy: { writes: boolean; confirmedByUser: boolean; note: string };
 }> {
   if (useCloud()) {
-    const { takeManualsDraft, invokeAiAssist } = await import("./aiEdge");
+    const { getManualsDraft, forgetManualsDraft, invokeAiAssist } = await import(
+      "./aiEdge"
+    );
     const { cloudCreateDocumentFromBytes, cloudUpdateAsset } = await import(
       "./cloud"
     );
-    const held = takeManualsDraft(input.draftId);
+    // Peek only — do not consume until confirm returns. Otherwise a failed
+    // download leaves the screen looking stuck ("draft expired") on Save again.
+    const held = getManualsDraft(input.draftId);
     if (
       !held ||
       held.propertyId !== propertyId ||
       held.assetId !== input.assetId
     ) {
       throw new ApiError(
-        "That manuals draft expired or was already used. Try again.",
+        "That manuals draft expired or was already used. Try Find manuals again.",
         "client",
         404,
       );
@@ -2512,6 +2516,7 @@ export async function aiConfirmSuggestedManuals(
       failed.length > 0 &&
       !warrantyApplied
     ) {
+      // Keep draft in memory so Save can retry without re-running Find manuals.
       throw new ApiError(
         failed.length === 1
           ? failed[0]!.reason
@@ -2520,6 +2525,8 @@ export async function aiConfirmSuggestedManuals(
         422,
       );
     }
+
+    forgetManualsDraft(input.draftId);
 
     return {
       documents,

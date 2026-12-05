@@ -282,10 +282,14 @@ export function rememberManualsDraft(
   });
 }
 
-export function takeManualsDraft(draftId: string) {
-  const value = manualsDraftById.get(draftId);
+/** Read draft without consuming — confirm may fail; keep for retry. */
+export function getManualsDraft(draftId: string) {
+  return manualsDraftById.get(draftId);
+}
+
+/** Drop draft only after confirm finishes (success or partial save returned). */
+export function forgetManualsDraft(draftId: string) {
   manualsDraftById.delete(draftId);
-  return value;
 }
 
 export function rememberPermitDraft(
