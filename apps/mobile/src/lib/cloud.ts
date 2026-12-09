@@ -9,6 +9,7 @@ import {
   type AppFace,
   type AuthResponse,
   type CreateAssetInput,
+  type CreateHomeFactInput,
   type CreatePropertyInput,
   type CreateReminderInput,
   type DocumentType,
@@ -16,6 +17,7 @@ import {
   type PropertyLabelKind,
   type PublicAsset,
   type PublicDocument,
+  type PublicHomeFact,
   type PublicProperty,
   type PublicPropertyLabel,
   type PublicReminder,
@@ -23,6 +25,7 @@ import {
   type PublicUser,
   type ReminderTemplate,
   type UpdateAssetInput,
+  type UpdateHomeFactInput,
   type UpdateReminderInput,
   type AssetCategory,
 } from "./api";
@@ -96,6 +99,7 @@ export async function cloudRenamePropertyLabel(
   label: PublicPropertyLabel & { kind: PropertyLabelKind };
   updatedAssets: number;
   updatedDocuments: number;
+  updatedHomeFacts: number;
   privacy: { writes: boolean; confirmedByUser: boolean; note: string };
 }> {
   try {
@@ -135,6 +139,7 @@ export async function cloudRenamePropertyLabel(
       };
       updatedAssets?: number;
       updatedDocuments?: number;
+      updatedHomeFacts?: number;
       privacy?: { writes: boolean; confirmedByUser: boolean; note: string };
     };
     if (!payload?.label) {
@@ -150,6 +155,7 @@ export async function cloudRenamePropertyLabel(
       },
       updatedAssets: payload.updatedAssets ?? 0,
       updatedDocuments: payload.updatedDocuments ?? 0,
+      updatedHomeFacts: payload.updatedHomeFacts ?? 0,
       privacy: payload.privacy ?? {
         writes: true,
         confirmedByUser: true,
@@ -171,6 +177,7 @@ async function cloudRenamePropertyLabelClientFallback(
   label: PublicPropertyLabel & { kind: PropertyLabelKind };
   updatedAssets: number;
   updatedDocuments: number;
+  updatedHomeFacts: number;
   privacy: { writes: boolean; confirmedByUser: boolean; note: string };
 }> {
   const supabase = requireSupabaseClient();
@@ -178,6 +185,7 @@ async function cloudRenamePropertyLabelClientFallback(
   const now = new Date().toISOString();
   let updatedAssets = 0;
   let updatedDocuments = 0;
+  let updatedHomeFacts = 0;
 
   if (kind === "asset_category") {
     const { data: rows, error } = await supabase
@@ -197,7 +205,7 @@ async function cloudRenamePropertyLabelClientFallback(
       if (updErr) mapCloudError(updErr, "Could not rename category on assets.");
       updatedAssets += 1;
     }
-  } else {
+  } else if (kind === "document_type") {
     const { data: rows, error } = await supabase
       .from("documents")
       .select("id, doc_type")
@@ -214,6 +222,24 @@ async function cloudRenamePropertyLabelClientFallback(
         .eq("property_id", propertyId);
       if (updErr) mapCloudError(updErr, "Could not rename document type.");
       updatedDocuments += 1;
+    }
+  } else {
+    const { data: rows, error } = await supabase
+      .from("home_facts")
+      .select("id, topic")
+      .eq("property_id", propertyId);
+    if (error) mapCloudError(error, "Could not rename home fact topic.");
+    const matches = (
+      (rows as Array<{ id: string; topic: string }>) ?? []
+    ).filter((row) => row.topic.trim().toLowerCase() === oldKey);
+    for (const row of matches) {
+      const { error: updErr } = await supabase
+        .from("home_facts")
+        .update({ topic: newValue, updated_at: now })
+        .eq("id", row.id)
+        .eq("property_id", propertyId);
+      if (updErr) mapCloudError(updErr, "Could not rename topic on home facts.");
+      updatedHomeFacts += 1;
     }
   }
 
@@ -242,6 +268,7 @@ async function cloudRenamePropertyLabelClientFallback(
     label: remembered.label,
     updatedAssets,
     updatedDocuments,
+    updatedHomeFacts,
     privacy: {
       writes: true,
       confirmedByUser: true,
@@ -1093,6 +1120,183 @@ export async function cloudDeleteAsset(
   } catch (err) {
     if (err instanceof ApiError) throw err;
     mapCloudError(err, "Could not delete asset.");
+  }
+}
+
+type HomeFactRow = {
+  id: string;
+  property_id: string;
+  topic: string;
+  value: string;
+  location: string | null;
+  notes: string | null;
+  provenance: "homeowner" | "contractor";
+  source_document_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function homeFactFromRow(row: HomeFactRow): PublicHomeFact {
+  return {
+    id: row.id,
+    propertyId: row.property_id,
+    topic: row.topic,
+    value: row.value,
+    location: row.location,
+    notes: row.notes,
+    provenance: row.provenance,
+    sourceDocumentId: row.source_document_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function cloudListHomeFacts(
+  _accessToken: string,
+  propertyId: string,
+): Promise<{ facts: PublicHomeFact[]; propertyId: string }> {
+  try {
+    await requireSession();
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase
+      .from("home_facts")
+      .select("*")
+      .eq("property_id", propertyId)
+      .order("created_at", { ascending: false });
+    if (error) mapCloudError(error, "Could not load home facts.");
+    return {
+      facts: ((data as HomeFactRow[]) ?? []).map(homeFactFromRow),
+      propertyId,
+    };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    mapCloudError(err, "Could not load home facts.");
+  }
+}
+
+export async function cloudGetHomeFact(
+  _accessToken: string,
+  propertyId: string,
+  factId: string,
+): Promise<{ fact: PublicHomeFact }> {
+  try {
+    await requireSession();
+    const supabase = requireSupabaseClient();
+    const { data, error } = await supabase
+      .from("home_facts")
+      .select("*")
+      .eq("id", factId)
+      .eq("property_id", propertyId)
+      .maybeSingle();
+    if (error) mapCloudError(error, "Could not load home fact.");
+    if (!data) throw new ApiError("Home fact not found.", "client", 404);
+    return { fact: homeFactFromRow(data as HomeFactRow) };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    mapCloudError(err, "Could not load home fact.");
+  }
+}
+
+export async function cloudCreateHomeFact(
+  _accessToken: string,
+  propertyId: string,
+  input: CreateHomeFactInput,
+): Promise<{ fact: PublicHomeFact }> {
+  try {
+    await requireSession();
+    const supabase = requireSupabaseClient();
+    const now = new Date().toISOString();
+    const topic = input.topic.trim();
+    const value = input.value.trim();
+    if (!topic) throw new ApiError("Topic is required.", "client", 400);
+    if (!value) throw new ApiError("Value is required.", "client", 400);
+    const { data, error } = await supabase
+      .from("home_facts")
+      .insert({
+        property_id: propertyId,
+        topic,
+        value,
+        location: input.location?.trim() || null,
+        notes: input.notes?.trim() || null,
+        provenance:
+          input.provenance === "contractor" ? "contractor" : "homeowner",
+        source_document_id: input.sourceDocumentId ?? null,
+        created_at: now,
+        updated_at: now,
+      })
+      .select("*")
+      .single();
+    if (error) mapCloudError(error, "Could not save home fact.");
+    const fact = homeFactFromRow(data as HomeFactRow);
+    await cloudRememberLabelQuiet(propertyId, "home_fact_topic", fact.topic);
+    return { fact };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    mapCloudError(err, "Could not save home fact.");
+  }
+}
+
+export async function cloudUpdateHomeFact(
+  _accessToken: string,
+  propertyId: string,
+  factId: string,
+  input: UpdateHomeFactInput,
+): Promise<{ fact: PublicHomeFact }> {
+  try {
+    await requireSession();
+    const supabase = requireSupabaseClient();
+    const patch: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (input.topic !== undefined) patch.topic = input.topic.trim();
+    if (input.value !== undefined) patch.value = input.value.trim();
+    if (input.location !== undefined)
+      patch.location = input.location?.trim() || null;
+    if (input.notes !== undefined) patch.notes = input.notes?.trim() || null;
+    if (input.provenance !== undefined) {
+      patch.provenance =
+        input.provenance === "contractor" ? "contractor" : "homeowner";
+    }
+    if (input.sourceDocumentId !== undefined) {
+      patch.source_document_id = input.sourceDocumentId;
+    }
+    const { data, error } = await supabase
+      .from("home_facts")
+      .update(patch)
+      .eq("id", factId)
+      .eq("property_id", propertyId)
+      .select("*")
+      .single();
+    if (error) mapCloudError(error, "Could not update home fact.");
+    const fact = homeFactFromRow(data as HomeFactRow);
+    if (input.topic !== undefined) {
+      await cloudRememberLabelQuiet(propertyId, "home_fact_topic", fact.topic);
+    }
+    return { fact };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    mapCloudError(err, "Could not update home fact.");
+  }
+}
+
+export async function cloudDeleteHomeFact(
+  _accessToken: string,
+  propertyId: string,
+  factId: string,
+): Promise<{ ok: boolean }> {
+  try {
+    await requireSession();
+    const supabase = requireSupabaseClient();
+    const { error } = await supabase
+      .from("home_facts")
+      .delete()
+      .eq("id", factId)
+      .eq("property_id", propertyId);
+    if (error) mapCloudError(error, "Could not delete home fact.");
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    mapCloudError(err, "Could not delete home fact.");
   }
 }
 

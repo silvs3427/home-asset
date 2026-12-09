@@ -19,6 +19,7 @@ export type AiEdgeAction =
   | "contractor-format"
   | "email-intake"
   | "asset-intake"
+  | "fact-intake"
   | "suggest-manuals"
   | "fetch-manual"
   | "permits-suggest";
@@ -237,6 +238,57 @@ export function rememberAssetIntakeDraft(
 export function takeAssetIntakeDraft(draftId: string) {
   const value = assetIntakeDraftById.get(draftId);
   assetIntakeDraftById.delete(draftId);
+  return value;
+}
+
+/** Home-fact intake drafts held until approve (cloud path). */
+const factIntakeDraftById = new Map<
+  string,
+  {
+    propertyId: string;
+    sourceKind: "photo" | "notes";
+    suggestedFact: {
+      topic: string;
+      value: string;
+      location: string | null;
+      notes: string | null;
+    };
+    sourceText?: string | null;
+    sourceFilename?: string | null;
+    sourceMediaBase64?: string | null;
+    sourceMediaMimeType?: string | null;
+  }
+>();
+
+export function rememberFactIntakeDraft(
+  draftId: string,
+  draft: {
+    propertyId: string;
+    sourceKind: "photo" | "notes";
+    suggestedFact: {
+      topic: string;
+      value: string;
+      location: string | null;
+      notes: string | null;
+    };
+    sourceText?: string | null;
+    sourceFilename?: string | null;
+    sourceMediaBase64?: string | null;
+    sourceMediaMimeType?: string | null;
+  },
+): void {
+  factIntakeDraftById.set(draftId, {
+    ...draft,
+    sourceText: draft.sourceText?.trim() || null,
+    sourceFilename: draft.sourceFilename?.trim() || null,
+    sourceMediaBase64: draft.sourceMediaBase64?.trim() || null,
+    sourceMediaMimeType: draft.sourceMediaMimeType?.trim() || null,
+  });
+}
+
+export function takeFactIntakeDraft(draftId: string) {
+  const value = factIntakeDraftById.get(draftId);
+  factIntakeDraftById.delete(draftId);
   return value;
 }
 

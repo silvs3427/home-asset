@@ -15,30 +15,34 @@ import { ScreenHeader } from "@/components/ScreenHeader";
 import {
   categoryLabel,
   listAssets,
+  listHomeFacts,
   listPropertyLabels,
   normalizeLabelValue,
   renamePropertyLabel,
   type PublicAsset,
+  type PublicHomeFact,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { colors } from "@/lib/theme";
 
+type KindFilter = "all" | "assets" | "facts";
+
 /**
- * View Assets for the current home. Search + category filter + optional
- * group-by-category (accordion sections). Categories are the homeowner's own
- * tags (not a fixed list).
+ * View Home — browse assets and quiet home facts for this address.
+ * Kind filter: All / Assets / Home facts. Ask remains primary retrieval.
  */
-export default function AssetsListScreen() {
+export default function ViewHomeScreen() {
   const router = useRouter();
   const { user, accessToken, activeProperty } = useAuth();
   const [assets, setAssets] = useState<PublicAsset[]>([]);
+  const [facts, setFacts] = useState<PublicHomeFact[]>([]);
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [groupByCategory, setGroupByCategory] = useState(false);
-  /** Session expand state for category accordion keys (lowercase). */
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
     () => new Set(),
   );
@@ -49,6 +53,7 @@ export default function AssetsListScreen() {
   const load = useCallback(async () => {
     if (!accessToken || !activeProperty) {
       setAssets([]);
+      setFacts([]);
       setKnownCategories([]);
       setLoading(false);
       return;
@@ -56,8 +61,11 @@ export default function AssetsListScreen() {
     setError(null);
     setLoading(true);
     try {
-      const [res, labels] = await Promise.all([
+      const [res, factRes, labels] = await Promise.all([
         listAssets(accessToken, activeProperty.id),
+        listHomeFacts(accessToken, activeProperty.id).catch(() => ({
+          facts: [] as PublicHomeFact[],
+        })),
         listPropertyLabels(
           accessToken,
           activeProperty.id,
@@ -65,6 +73,7 @@ export default function AssetsListScreen() {
         ).catch(() => ({ labels: [] as { value: string }[] })),
       ]);
       setAssets(res.assets);
+      setFacts(factRes.facts);
       const fromAssets = res.assets.map((a) => a.category.trim()).filter(Boolean);
       const fromLabels = labels.labels.map((l) => l.value.trim()).filter(Boolean);
       const merged = new Map<string, string>();
@@ -80,7 +89,7 @@ export default function AssetsListScreen() {
         ),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load assets.");
+      setError(err instanceof Error ? err.message : "Could not load home.");
     } finally {
       setLoading(false);
     }
@@ -92,11 +101,17 @@ export default function AssetsListScreen() {
     }, [load]),
   );
 
-  const filtered = useMemo(() => {
+  const showAssets = kindFilter === "all" || kindFilter === "assets";
+  const showFacts = kindFilter === "all" || kindFilter === "facts";
+
+  const filteredAssets = useMemo(() => {
+    if (!showAssets) return [];
     const q = query.trim().toLowerCase();
     return assets.filter((asset) => {
       if (categoryFilter) {
-        if (asset.category.trim().toLowerCase() !== categoryFilter.toLowerCase()) {
+        if (
+          asset.category.trim().toLowerCase() !== categoryFilter.toLowerCase()
+        ) {
           return false;
         }
       }
@@ -117,12 +132,25 @@ export default function AssetsListScreen() {
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [assets, categoryFilter, query]);
+  }, [assets, categoryFilter, query, showAssets]);
+
+  const filteredFacts = useMemo(() => {
+    if (!showFacts) return [];
+    const q = query.trim().toLowerCase();
+    return facts.filter((fact) => {
+      if (!q) return true;
+      const hay = [fact.topic, fact.value, fact.location, fact.notes]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [facts, query, showFacts]);
 
   const grouped = useMemo(() => {
-    if (!groupByCategory) return null;
+    if (!groupByCategory || !showAssets) return null;
     const map = new Map<string, PublicAsset[]>();
-    for (const asset of filtered) {
+    for (const asset of filteredAssets) {
       const key = asset.category.trim() || "Uncategorized";
       const list = map.get(key) ?? [];
       list.push(asset);
@@ -133,10 +161,8 @@ export default function AssetsListScreen() {
         sensitivity: "base",
       }),
     );
-  }, [filtered, groupByCategory]);
+  }, [filteredAssets, groupByCategory, showAssets]);
 
-  // Seed / prune accordion expand state while grouping is on.
-  // Default: first category expanded so the phone isn't an empty wall of headers.
   useEffect(() => {
     if (!groupByCategory || !grouped || grouped.length === 0) return;
     setExpandedCategories((prev) => {
@@ -224,17 +250,34 @@ export default function AssetsListScreen() {
     return <Redirect href="/home" />;
   }
 
-  const hasActiveFilters = Boolean(query.trim() || categoryFilter);
+  const hasActiveFilters = Boolean(
+    query.trim() || categoryFilter || kindFilter !== "all",
+  );
+  const emptyHome = assets.length === 0 && facts.length === 0;
+  const emptyMatch =
+    !emptyHome &&
+    filteredAssets.length === 0 &&
+    filteredFacts.length === 0;
+
+  function onAdd() {
+    if (kindFilter === "facts") {
+      router.push("/ai/fact-intake");
+    } else {
+      router.push("/assets/new");
+    }
+  }
 
   return (
     <SafeAreaView style={styles.safe}>
       <ScreenHeader
-        title="View Assets"
+        title="View Home"
         right={
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Add asset"
-            onPress={() => router.push("/assets/new")}
+            accessibilityLabel={
+              kindFilter === "facts" ? "Add home fact" : "Add asset"
+            }
+            onPress={onAdd}
             style={styles.addBtn}
           >
             <Text style={styles.addLabel}>+</Text>
@@ -248,11 +291,48 @@ export default function AssetsListScreen() {
       >
         <Text style={styles.eyebrow}>{activeProperty.name}</Text>
 
+        <View style={styles.kindRow}>
+          {(
+            [
+              ["all", "All"],
+              ["assets", "Assets"],
+              ["facts", "Home facts"],
+            ] as const
+          ).map(([key, label]) => {
+            const on = kindFilter === key;
+            return (
+              <Pressable
+                key={key}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                onPress={() => {
+                  setKindFilter(key);
+                  if (key === "facts") {
+                    setCategoryFilter(null);
+                    setGroupByCategory(false);
+                  }
+                }}
+                style={[styles.kindChip, on && styles.kindChipOn]}
+              >
+                <Text
+                  style={[styles.kindChipLabel, on && styles.kindChipLabelOn]}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         <TextInput
-          accessibilityLabel="Search assets"
+          accessibilityLabel="Search home"
           value={query}
           onChangeText={setQuery}
-          placeholder="Search name, category, model…"
+          placeholder={
+            kindFilter === "facts"
+              ? "Search topic, value, room…"
+              : "Search name, category, model…"
+          }
           placeholderTextColor={colors.placeholder}
           style={styles.search}
           autoCapitalize="none"
@@ -260,7 +340,7 @@ export default function AssetsListScreen() {
           clearButtonMode="while-editing"
         />
 
-        {knownCategories.length > 0 ? (
+        {showAssets && knownCategories.length > 0 ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -281,7 +361,7 @@ export default function AssetsListScreen() {
                   categoryFilter == null && styles.chipLabelOn,
                 ]}
               >
-                All
+                All categories
               </Text>
             </Pressable>
             {knownCategories.map((cat) => {
@@ -294,9 +374,7 @@ export default function AssetsListScreen() {
                   accessibilityRole="button"
                   accessibilityState={{ selected: on }}
                   accessibilityHint="Long press to rename this category for the whole home"
-                  onPress={() =>
-                    setCategoryFilter(on ? null : cat)
-                  }
+                  onPress={() => setCategoryFilter(on ? null : cat)}
                   onLongPress={() => {
                     setRenamingCategory(cat);
                     setRenameDraft(cat);
@@ -304,21 +382,13 @@ export default function AssetsListScreen() {
                   delayLongPress={350}
                   style={[styles.chip, on && styles.chipOn]}
                 >
-                  <Text
-                    style={[styles.chipLabel, on && styles.chipLabelOn]}
-                  >
+                  <Text style={[styles.chipLabel, on && styles.chipLabelOn]}>
                     {categoryLabel(cat)}
                   </Text>
                 </Pressable>
               );
             })}
           </ScrollView>
-        ) : null}
-
-        {knownCategories.length > 0 ? (
-          <Text style={styles.renameHint}>
-            Long-press a category to rename it across this home.
-          </Text>
         ) : null}
 
         {renamingCategory ? (
@@ -370,47 +440,61 @@ export default function AssetsListScreen() {
           </View>
         ) : null}
 
-        <View style={styles.toolbar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: groupByCategory }}
-            onPress={() => {
-              setGroupByCategory((v) => {
-                const next = !v;
-                if (next) {
-                  // Fresh default (first group) when turning grouping on.
-                  setExpandedCategories(new Set());
-                }
-                return next;
-              });
-            }}
-            style={[
-              styles.groupToggle,
-              groupByCategory && styles.groupToggleOn,
-            ]}
-          >
-            <Text
+        {showAssets ? (
+          <View style={styles.toolbar}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: groupByCategory }}
+              onPress={() => {
+                setGroupByCategory((v) => {
+                  const next = !v;
+                  if (next) setExpandedCategories(new Set());
+                  return next;
+                });
+              }}
               style={[
-                styles.groupToggleLabel,
-                groupByCategory && styles.groupToggleLabelOn,
+                styles.groupToggle,
+                groupByCategory && styles.groupToggleOn,
               ]}
             >
-              {groupByCategory ? "Grouped by category" : "Group by category"}
-            </Text>
-          </Pressable>
-          {hasActiveFilters ? (
+              <Text
+                style={[
+                  styles.groupToggleLabel,
+                  groupByCategory && styles.groupToggleLabelOn,
+                ]}
+              >
+                {groupByCategory ? "Grouped by category" : "Group by category"}
+              </Text>
+            </Pressable>
+            {hasActiveFilters ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setQuery("");
+                  setCategoryFilter(null);
+                  setKindFilter("all");
+                }}
+                style={styles.clearBtn}
+              >
+                <Text style={styles.clearLabel}>Clear</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : hasActiveFilters ? (
+          <View style={styles.toolbar}>
+            <View />
             <Pressable
               accessibilityRole="button"
               onPress={() => {
                 setQuery("");
-                setCategoryFilter(null);
+                setKindFilter("all");
               }}
               style={styles.clearBtn}
             >
               <Text style={styles.clearLabel}>Clear</Text>
             </Pressable>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
 
         {loading ? (
           <ActivityIndicator style={styles.loader} color={colors.brand} />
@@ -418,28 +502,58 @@ export default function AssetsListScreen() {
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
-        {!loading && assets.length === 0 ? (
-          <Text style={styles.empty}>No assets yet.</Text>
+        {!loading && emptyHome ? (
+          <Text style={styles.empty}>Nothing saved for this home yet.</Text>
         ) : null}
 
-        {!loading && assets.length > 0 && filtered.length === 0 ? (
-          <Text style={styles.empty}>No assets match this search.</Text>
+        {!loading && emptyMatch ? (
+          <Text style={styles.empty}>Nothing matches this search.</Text>
         ) : null}
 
-        {!loading && filtered.length > 0 && !groupByCategory ? (
-          <View style={styles.list}>
-            {filtered.map((asset) => (
-              <AssetRow
-                key={asset.id}
-                asset={asset}
-                onPress={() =>
-                  router.push({
-                    pathname: "/assets/[id]",
-                    params: { id: asset.id },
-                  })
-                }
-              />
-            ))}
+        {!loading && showFacts && filteredFacts.length > 0 ? (
+          <View style={styles.section}>
+            {kindFilter === "all" ? (
+              <Text style={styles.sectionHeading}>Home facts</Text>
+            ) : null}
+            <View style={styles.list}>
+              {filteredFacts.map((fact) => (
+                <FactRow
+                  key={fact.id}
+                  fact={fact}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/facts/[id]",
+                      params: { id: fact.id },
+                    })
+                  }
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        {!loading &&
+        showAssets &&
+        filteredAssets.length > 0 &&
+        !groupByCategory ? (
+          <View style={styles.section}>
+            {kindFilter === "all" ? (
+              <Text style={styles.sectionHeading}>Assets</Text>
+            ) : null}
+            <View style={styles.list}>
+              {filteredAssets.map((asset) => (
+                <AssetRow
+                  key={asset.id}
+                  asset={asset}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/assets/[id]",
+                      params: { id: asset.id },
+                    })
+                  }
+                />
+              ))}
+            </View>
           </View>
         ) : null}
 
@@ -530,32 +644,37 @@ function AssetRow({
   );
 }
 
+function FactRow({
+  fact,
+  onPress,
+}: {
+  fact: PublicHomeFact;
+  onPress: () => void;
+}) {
+  const metaParts = [fact.location || null, fact.value].filter(Boolean);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+    >
+      <View style={styles.rowText}>
+        <Text style={styles.rowName}>{fact.topic}</Text>
+        {metaParts.length > 0 ? (
+          <Text style={styles.rowMeta} numberOfLines={2}>
+            {metaParts.join(" · ")}
+          </Text>
+        ) : null}
+      </View>
+      <Text style={styles.rowAction}>Open</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.bg,
-  },
-  header: {
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  back: {
-    paddingVertical: 8,
-    minWidth: 56,
-  },
-  backLabel: {
-    color: colors.brandMuted,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  brand: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: colors.brand,
   },
   addBtn: {
     paddingVertical: 4,
@@ -578,6 +697,31 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
     textTransform: "uppercase",
     color: colors.muted,
+  },
+  kindRow: {
+    marginTop: 14,
+    flexDirection: "row",
+    gap: 8,
+  },
+  kindChip: {
+    borderWidth: 1,
+    borderColor: colors.brand,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: colors.surface,
+  },
+  kindChipOn: {
+    backgroundColor: colors.brand,
+    borderColor: colors.brand,
+  },
+  kindChipLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.brand,
+  },
+  kindChipLabelOn: {
+    color: colors.onBrand,
   },
   search: {
     marginTop: 14,
@@ -603,11 +747,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     backgroundColor: colors.surface,
-  },
-  renameHint: {
-    marginTop: 6,
-    fontSize: 12,
-    color: colors.muted,
   },
   renameBox: {
     marginTop: 10,
@@ -730,8 +869,18 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: colors.muted,
   },
+  section: {
+    marginTop: 18,
+  },
+  sectionHeading: {
+    fontSize: 13,
+    fontWeight: "700",
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+    color: colors.muted,
+    marginBottom: 10,
+  },
   list: {
-    marginTop: 16,
     gap: 10,
   },
   group: {

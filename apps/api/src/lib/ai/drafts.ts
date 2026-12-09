@@ -432,10 +432,118 @@ export function toPublicPermitSuggestDraft(draft: PermitSuggestDraftRecord) {
   };
 }
 
+export type FactIntakeSuggested = {
+  topic: string;
+  value: string;
+  location: string | null;
+  notes: string | null;
+};
+
+export type FactIntakeDraftRecord = {
+  id: string;
+  userId: string;
+  propertyId: string;
+  mode: "mock" | "live";
+  sourceKind: "photo" | "notes";
+  identificationLabel: string;
+  confidence: number;
+  suggestedFact: FactIntakeSuggested;
+  missingFields: string[];
+  sourceText: string | null;
+  sourceFilename: string | null;
+  sourceMediaBase64: string | null;
+  sourceMediaMimeType: string | null;
+  createdAt: string;
+  expiresAt: string;
+};
+
+const factIntakeDrafts = new Map<string, FactIntakeDraftRecord>();
+
+export function createFactIntakeDraft(input: {
+  userId: string;
+  propertyId: string;
+  mode: "mock" | "live";
+  sourceKind: "photo" | "notes";
+  identificationLabel: string;
+  confidence: number;
+  suggestedFact: FactIntakeSuggested;
+  missingFields: string[];
+  sourceText?: string | null;
+  sourceFilename?: string | null;
+  sourceMediaBase64?: string | null;
+  sourceMediaMimeType?: string | null;
+}): FactIntakeDraftRecord {
+  pruneExpired();
+  const now = Date.now();
+  const draft: FactIntakeDraftRecord = {
+    id: randomUUID(),
+    userId: input.userId,
+    propertyId: input.propertyId,
+    mode: input.mode,
+    sourceKind: input.sourceKind,
+    identificationLabel: input.identificationLabel,
+    confidence: input.confidence,
+    suggestedFact: input.suggestedFact,
+    missingFields: input.missingFields,
+    sourceText: input.sourceText?.trim() || null,
+    sourceFilename: input.sourceFilename?.trim() || null,
+    sourceMediaBase64: input.sourceMediaBase64?.trim() || null,
+    sourceMediaMimeType: input.sourceMediaMimeType?.trim() || null,
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + TTL_MS).toISOString(),
+  };
+  factIntakeDrafts.set(draft.id, draft);
+  return draft;
+}
+
+export function getFactIntakeDraftForUser(
+  draftId: string,
+  userId: string,
+  propertyId: string,
+): FactIntakeDraftRecord | undefined {
+  pruneExpired();
+  const draft = factIntakeDrafts.get(draftId);
+  if (!draft) return undefined;
+  if (draft.userId !== userId || draft.propertyId !== propertyId) {
+    return undefined;
+  }
+  return draft;
+}
+
+export function consumeFactIntakeDraft(
+  draftId: string,
+  userId: string,
+  propertyId: string,
+): FactIntakeDraftRecord | undefined {
+  const draft = getFactIntakeDraftForUser(draftId, userId, propertyId);
+  if (!draft) return undefined;
+  factIntakeDrafts.delete(draftId);
+  return draft;
+}
+
+export function toPublicFactIntakeDraft(draft: FactIntakeDraftRecord) {
+  return {
+    draftId: draft.id,
+    mode: draft.mode,
+    sourceKind: draft.sourceKind,
+    identificationLabel: draft.identificationLabel,
+    confidence: draft.confidence,
+    suggestedFact: draft.suggestedFact,
+    missingFields: draft.missingFields,
+    expiresAt: draft.expiresAt,
+    privacy: {
+      writes: false as const,
+      confirmRequired: true as const,
+      note: "Draft only. Nothing is official until you confirm this home fact.",
+    },
+  };
+}
+
 /** Test helper. */
 export function __resetAiDraftsForTests(): void {
   drafts.clear();
   emailDrafts.clear();
   assetIntakeDrafts.clear();
+  factIntakeDrafts.clear();
   permitDrafts.clear();
 }

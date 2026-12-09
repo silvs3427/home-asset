@@ -68,7 +68,10 @@ export type AssetCategory = string;
 
 export type AssetProvenance = "homeowner" | "contractor";
 
-export type PropertyLabelKind = "asset_category" | "document_type";
+export type PropertyLabelKind =
+  | "asset_category"
+  | "document_type"
+  | "home_fact_topic";
 
 export type PublicPropertyLabel = {
   id: string;
@@ -128,6 +131,31 @@ export type CreateAssetInput = {
 };
 
 export type UpdateAssetInput = Partial<CreateAssetInput>;
+
+/** Quiet home memory — paint, floors, codes — not equipment. */
+export type PublicHomeFact = {
+  id: string;
+  propertyId: string;
+  topic: string;
+  value: string;
+  location: string | null;
+  notes: string | null;
+  provenance: AssetProvenance;
+  sourceDocumentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CreateHomeFactInput = {
+  topic: string;
+  value: string;
+  location?: string | null;
+  notes?: string | null;
+  provenance?: AssetProvenance;
+  sourceDocumentId?: string | null;
+};
+
+export type UpdateHomeFactInput = Partial<CreateHomeFactInput>;
 
 /** Open homeowner-defined document type (per home). Legacy snake_case may still appear. */
 export type DocumentType = string;
@@ -611,6 +639,7 @@ export async function renamePropertyLabel(
   label: PublicPropertyLabel & { kind: PropertyLabelKind };
   updatedAssets: number;
   updatedDocuments: number;
+  updatedHomeFacts?: number;
   privacy: { writes: boolean; confirmedByUser: boolean; note: string };
 }> {
   if (useCloud()) {
@@ -675,6 +704,114 @@ export async function updateAsset(
       method: "PATCH",
       headers: authHeaders(accessToken),
       body: JSON.stringify(input),
+    },
+  );
+  return parseJson(res);
+}
+
+export async function listHomeFacts(
+  accessToken: string,
+  propertyId: string,
+): Promise<{ facts: PublicHomeFact[]; propertyId: string }> {
+  if (useCloud()) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("./cloud").cloudListHomeFacts(accessToken, propertyId);
+  }
+  const res = await fetch(
+    `${API_BASE_URL}/properties/${propertyId}/home-facts`,
+    { headers: authHeaders(accessToken) },
+  );
+  return parseJson(res);
+}
+
+export async function getHomeFact(
+  accessToken: string,
+  propertyId: string,
+  factId: string,
+): Promise<{ fact: PublicHomeFact }> {
+  if (useCloud()) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("./cloud").cloudGetHomeFact(
+      accessToken,
+      propertyId,
+      factId,
+    );
+  }
+  const res = await fetch(
+    `${API_BASE_URL}/properties/${propertyId}/home-facts/${factId}`,
+    { headers: authHeaders(accessToken) },
+  );
+  return parseJson(res);
+}
+
+export async function createHomeFact(
+  accessToken: string,
+  propertyId: string,
+  input: CreateHomeFactInput,
+): Promise<{ fact: PublicHomeFact }> {
+  if (useCloud()) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("./cloud").cloudCreateHomeFact(
+      accessToken,
+      propertyId,
+      input,
+    );
+  }
+  const res = await fetch(
+    `${API_BASE_URL}/properties/${propertyId}/home-facts`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(input),
+    },
+  );
+  return parseJson(res);
+}
+
+export async function updateHomeFact(
+  accessToken: string,
+  propertyId: string,
+  factId: string,
+  input: UpdateHomeFactInput,
+): Promise<{ fact: PublicHomeFact }> {
+  if (useCloud()) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("./cloud").cloudUpdateHomeFact(
+      accessToken,
+      propertyId,
+      factId,
+      input,
+    );
+  }
+  const res = await fetch(
+    `${API_BASE_URL}/properties/${propertyId}/home-facts/${factId}`,
+    {
+      method: "PATCH",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(input),
+    },
+  );
+  return parseJson(res);
+}
+
+export async function deleteHomeFact(
+  accessToken: string,
+  propertyId: string,
+  factId: string,
+): Promise<{ ok: boolean }> {
+  if (useCloud()) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("./cloud").cloudDeleteHomeFact(
+      accessToken,
+      propertyId,
+      factId,
+    );
+  }
+  const res = await fetch(
+    `${API_BASE_URL}/properties/${propertyId}/home-facts/${factId}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(accessToken),
     },
   );
   return parseJson(res);
@@ -1454,7 +1591,7 @@ export type AiScanDraft = {
 };
 
 export type AiHowToCitation = {
-  kind: "document" | "asset" | "catalog" | "reminder";
+  kind: "document" | "asset" | "catalog" | "reminder" | "home_fact";
   id: string;
   title: string;
 };
@@ -2273,6 +2410,134 @@ export async function aiConfirmAssetIntake(
   }
   const res = await fetch(
     `${API_BASE_URL}/properties/${propertyId}/ai/confirm-asset-intake`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(input),
+    },
+  );
+  return parseJson(res);
+}
+
+export type FactIntakeSourceKind = "photo" | "notes";
+
+export type FactIntakeSuggested = {
+  topic: string;
+  value: string;
+  location: string | null;
+  notes: string | null;
+};
+
+export type FactIntakeDraft = {
+  draftId: string;
+  mode: "mock" | "live";
+  sourceKind: FactIntakeSourceKind;
+  identificationLabel: string;
+  confidence: number;
+  suggestedFact: FactIntakeSuggested;
+  missingFields: string[];
+  expiresAt: string;
+  privacy: {
+    writes: false;
+    confirmRequired: true;
+    note: string;
+  };
+};
+
+export async function aiFactIntake(
+  accessToken: string,
+  propertyId: string,
+  input: {
+    sourceKind: FactIntakeSourceKind;
+    text?: string | null;
+    hint?: string | null;
+    filename?: string | null;
+    imageBase64?: string | null;
+    mediaMimeType?: string | null;
+  },
+): Promise<{ draft: FactIntakeDraft; aiMode: "mock" | "live" }> {
+  if (useCloud()) {
+    const { invokeAiAssist, rememberFactIntakeDraft } = await import(
+      "./aiEdge"
+    );
+    const res = await invokeAiAssist<{
+      draft: FactIntakeDraft;
+      aiMode: "mock" | "live";
+    }>("fact-intake", {
+      propertyId,
+      sourceKind: input.sourceKind,
+      text: input.text ?? null,
+      hint: input.hint ?? null,
+      filename: input.filename ?? null,
+      imageBase64: input.imageBase64 ?? null,
+      mediaMimeType: input.mediaMimeType ?? null,
+    });
+    rememberFactIntakeDraft(res.draft.draftId, {
+      propertyId,
+      sourceKind: res.draft.sourceKind,
+      suggestedFact: res.draft.suggestedFact,
+      sourceText: input.text ?? null,
+      sourceFilename: input.filename ?? null,
+      sourceMediaBase64: input.imageBase64 ?? null,
+      sourceMediaMimeType: input.mediaMimeType ?? null,
+    });
+    return { draft: res.draft, aiMode: res.aiMode };
+  }
+  const res = await fetch(
+    `${API_BASE_URL}/properties/${propertyId}/ai/fact-intake`,
+    {
+      method: "POST",
+      headers: authHeaders(accessToken),
+      body: JSON.stringify(input),
+    },
+  );
+  return parseJson(res);
+}
+
+export async function aiConfirmFactIntake(
+  accessToken: string,
+  propertyId: string,
+  input: {
+    draftId: string;
+    factOverrides: FactIntakeSuggested;
+  },
+): Promise<{
+  fact: PublicHomeFact;
+  privacy: { writes: boolean; confirmedByUser: boolean; note: string };
+}> {
+  if (useCloud()) {
+    const { takeFactIntakeDraft } = await import("./aiEdge");
+    const { cloudCreateHomeFact } = await import("./cloud");
+    const held = takeFactIntakeDraft(input.draftId);
+    if (!held || held.propertyId !== propertyId) {
+      throw new ApiError(
+        "That AI draft expired or was already used. Try again.",
+        "client",
+        404,
+      );
+    }
+    const topic = input.factOverrides.topic.trim();
+    const value = input.factOverrides.value.trim();
+    if (!topic) throw new ApiError("Topic is required.", "client", 400);
+    if (!value) throw new ApiError("Value is required.", "client", 400);
+    const created = await cloudCreateHomeFact(accessToken, propertyId, {
+      topic,
+      value,
+      location: input.factOverrides.location,
+      notes: input.factOverrides.notes,
+      provenance: "homeowner",
+    });
+    return {
+      fact: created.fact,
+      privacy: {
+        writes: true,
+        confirmedByUser: true,
+        note: "Saved only because you confirmed. HomeAsset never auto-writes your ledger.",
+      },
+    };
+  }
+  const res = await fetch(
+    `${API_BASE_URL}/properties/${propertyId}/ai/confirm-fact-intake`,
     {
       method: "POST",
       headers: authHeaders(accessToken),

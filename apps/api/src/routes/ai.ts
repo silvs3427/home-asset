@@ -6,17 +6,22 @@ import { answerHowTo } from "../lib/ai/howto.js";
 import {
   consumeAssetIntakeDraft,
   consumeEmailIntakeDraft,
+  consumeFactIntakeDraft,
   consumePermitSuggestDraft,
   consumeScanDraft,
   createAssetIntakeDraft,
   createEmailIntakeDraft,
+  createFactIntakeDraft,
   createPermitSuggestDraft,
   createScanDraft,
   toPublicAssetIntakeDraft,
   toPublicEmailIntakeDraft,
+  toPublicFactIntakeDraft,
   toPublicPermitSuggestDraft,
   toPublicScanDraft,
 } from "../lib/ai/drafts.js";
+import { formatFactIntake } from "../lib/ai/factIntake.js";
+import { createHomeFact } from "../lib/homeFacts.js";
 import { suggestPermitsForAddress } from "../lib/ai/permits.js";
 import {
   formatAssetIntake,
@@ -37,6 +42,7 @@ import {
   formatPropertyAddress,
   toPublicAsset,
   toPublicDocument,
+  toPublicHomeFact,
 } from "../lib/types.js";
 import { requireAuth, type AuthVariables } from "../middleware/requireAuth.js";
 import {
@@ -1208,4 +1214,166 @@ supportAiRoutes.post("/", async (c) => {
     homeLabel: parsed.data.homeLabel,
   });
   return c.json(result);
+});
+
+const factIntakeSchema = z.object({
+  sourceKind: z.enum(["photo", "notes"]),
+  text: z.string().trim().max(20000).optional().nullable(),
+  hint: z.string().trim().max(500).optional().nullable(),
+  filename: z.string().trim().max(200).optional().nullable(),
+  imageBase64: z.string().max(3_500_000).optional().nullable(),
+  mediaMimeType: z.string().trim().max(80).optional().nullable(),
+});
+
+/**
+ * POST /properties/:propertyId/ai/fact-intake
+ * Talk / text / photo → home-fact draft. No ledger writes.
+ */
+aiRoutes.post("/fact-intake", async (c) => {
+  const claims = c.get("claims");
+  const propertyId = c.req.param("propertyId");
+  if (!propertyId) {
+    return c.json({ error: "not_found", message: "Home not found." }, 404);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = factIntakeSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: "invalid_input",
+        message:
+          "Provide sourceKind (photo|notes) plus a photo, hint, or pasted text.",
+      },
+      400,
+    );
+  }
+
+  const text = parsed.data.text?.trim() || null;
+  const hint = parsed.data.hint?.trim() || null;
+  const filename = parsed.data.filename?.trim() || null;
+  const imageBase64 = parsed.data.imageBase64?.trim() || null;
+  if (!text && !hint && !filename && !imageBase64) {
+    return c.json(
+      {
+        error: "invalid_input",
+        message: "Provide a photo, filename, hint, or pasted text.",
+      },
+      400,
+    );
+  }
+
+  const topic = assessAskHomeAssetTopic([hint, text].filter(Boolean).join("\n"));
+  if (!topic.allowed) {
+    return c.json(
+      {
+        error: "off_topic",
+        code: topic.code,
+        message: topic.message,
+      },
+      422,
+    );
+  }
+
+  const limited = rateLimitOrNull(c);
+  if (limited) return limited;
+
+  try {
+    assertPropertyOwnedByUser(propertyId, claims.sub);
+    const formatted = await formatFactIntake({
+      sourceKind: parsed.data.sourceKind,
+      text,
+      hint,
+      filename,
+    });
+    const draft = createFactIntakeDraft({
+      userId: claims.sub,
+      propertyId,
+      mode: formatted.mode,
+      sourceKind: parsed.data.sourceKind,
+      identificationLabel: formatted.identificationLabel,
+      confidence: formatted.confidence,
+      suggestedFact: formatted.suggestedFact,
+      missingFields: formatted.missingFields,
+      sourceText: text,
+      sourceFilename: filename,
+      sourceMediaBase64: imageBase64,
+      sourceMediaMimeType: parsed.data.mediaMimeType?.trim() || null,
+    });
+    return c.json({
+      draft: toPublicFactIntakeDraft(draft),
+      aiMode: resolveAiMode(),
+    });
+  } catch (err) {
+    return mapAiError(err, c);
+  }
+});
+
+const confirmFactIntakeSchema = z.object({
+  draftId: z.string().uuid(),
+  factOverrides: z.object({
+    topic: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .transform((v) => normalizeLabelValue(v)),
+    value: z.string().trim().min(1).max(500),
+    location: z.string().trim().max(200).optional().nullable(),
+    notes: z.string().trim().max(2000).optional().nullable(),
+  }),
+});
+
+/**
+ * POST /properties/:propertyId/ai/confirm-fact-intake
+ * Explicit homeowner approval — only place fact intake writes.
+ */
+aiRoutes.post("/confirm-fact-intake", async (c) => {
+  const claims = c.get("claims");
+  const propertyId = c.req.param("propertyId");
+  if (!propertyId) {
+    return c.json({ error: "not_found", message: "Home not found." }, 404);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = confirmFactIntakeSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: "invalid_input",
+        message:
+          "Confirm with draftId and factOverrides. Nothing is saved without this step.",
+      },
+      400,
+    );
+  }
+
+  try {
+    const draft = consumeFactIntakeDraft(
+      parsed.data.draftId,
+      claims.sub,
+      propertyId,
+    );
+    if (!draft) throw new Error("DRAFT_NOT_FOUND");
+
+    const overrides = parsed.data.factOverrides;
+    const fact = createHomeFact(propertyId, claims.sub, {
+      topic: overrides.topic,
+      value: overrides.value,
+      location: overrides.location ?? null,
+      notes: overrides.notes ?? null,
+      provenance: "homeowner",
+    });
+
+    return c.json({
+      fact: toPublicHomeFact(fact),
+      privacy: {
+        writes: true,
+        confirmedByUser: true,
+        note: "Saved only because you confirmed. Asking never writes the ledger.",
+      },
+    });
+  } catch (err) {
+    return mapAiError(err, c);
+  }
 });

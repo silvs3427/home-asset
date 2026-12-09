@@ -1,5 +1,6 @@
 import { readDocumentBytes, listDocumentsForProperty } from "../documents.js";
 import { getAssetForProperty, listAssetsForProperty } from "../assets.js";
+import { listHomeFactsForProperty } from "../homeFacts.js";
 import { listRemindersForProperty } from "../reminders.js";
 import { getCatalogProduct } from "./catalog.js";
 import { resolveAiMode, type AiMode } from "./provider.js";
@@ -7,10 +8,10 @@ import {
   formatReminderLine,
   isReminderScheduleQuestion,
 } from "./reminderSchedule.js";
-import type { AssetRecord, DocumentRecord } from "../types.js";
+import type { AssetRecord, DocumentRecord, HomeFactRecord } from "../types.js";
 
 export type HowToCitation = {
-  kind: "document" | "asset" | "catalog" | "reminder";
+  kind: "document" | "asset" | "catalog" | "reminder" | "home_fact";
   id: string;
   title: string;
 };
@@ -74,6 +75,16 @@ function assetLedgerBlurb(asset: AssetRecord): string {
   return parts.join("\n");
 }
 
+function homeFactLedgerBlurb(fact: HomeFactRecord): string {
+  const parts = [
+    `Home fact: ${fact.topic}`,
+    `Value: ${fact.value}`,
+    fact.location ? `Location: ${fact.location}` : null,
+    fact.notes ? `Notes: ${fact.notes}` : null,
+  ].filter(Boolean);
+  return parts.join("\n");
+}
+
 /**
  * Answer home / ledger asks. Reminder/schedule questions read this home's
  * reminders (+ related asset service fields) under ownership checks — never
@@ -111,6 +122,25 @@ export async function answerHowTo(input: {
     assets = [asset];
   } else {
     assets = listAssetsForProperty(input.propertyId, input.ownerUserId);
+  }
+
+  // Home facts are home-scoped quiet memory (paint, floors, …) — score with assets.
+  if (!input.assetId) {
+    const facts = listHomeFactsForProperty(
+      input.propertyId,
+      input.ownerUserId,
+    );
+    for (const fact of facts) {
+      const blurb = homeFactLedgerBlurb(fact);
+      if (scoreText(blurb, question) > 0) {
+        snippets.push(blurb);
+        citations.push({
+          kind: "home_fact",
+          id: fact.id,
+          title: fact.topic,
+        });
+      }
+    }
   }
 
   for (const asset of assets) {
@@ -175,8 +205,8 @@ export async function answerHowTo(input: {
       mode,
       grounded: false,
       answer:
-        "I don’t have enough saved manuals or home records to answer that safely. " +
-        "Scan the product and confirm storing its manuals, or attach a manual photo, then ask again.",
+        "I don’t have enough saved manuals, home facts, or home records to answer that safely. " +
+        "Save a home fact (paint, floors, …) or scan a product and confirm its manuals, then ask again.",
       citations: [],
       privacy: {
         writes: false,

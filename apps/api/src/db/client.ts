@@ -243,6 +243,25 @@ CREATE TABLE IF NOT EXISTS property_labels (
 
 CREATE INDEX IF NOT EXISTS idx_property_labels_property_kind
   ON property_labels(property_id, kind);
+
+-- Quiet home memory (paint, floors, etc.) — not equipment assets.
+CREATE TABLE IF NOT EXISTS home_facts (
+  id TEXT PRIMARY KEY NOT NULL,
+  property_id TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  value TEXT NOT NULL,
+  location TEXT,
+  notes TEXT,
+  provenance TEXT NOT NULL,
+  source_document_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (property_id) REFERENCES properties(id) ON DELETE CASCADE,
+  FOREIGN KEY (source_document_id) REFERENCES documents(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_home_facts_property
+  ON home_facts(property_id);
 `;
 
 type ColumnInfo = { name: string };
