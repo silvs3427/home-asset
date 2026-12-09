@@ -9,7 +9,11 @@ import {
 } from "../lib/propertyLabels.js";
 import { requireAuth, type AuthVariables } from "../middleware/requireAuth.js";
 
-const kindSchema = z.enum(["asset_category", "document_type"]);
+const kindSchema = z.enum([
+  "asset_category",
+  "document_type",
+  "home_fact_topic",
+]);
 
 const rememberSchema = z.object({
   kind: kindSchema,
@@ -183,6 +187,7 @@ labelRoutes.patch("/", async (c) => {
       },
       updatedAssets: result.updatedAssets,
       updatedDocuments: result.updatedDocuments,
+      updatedHomeFacts: result.updatedHomeFacts,
       privacy: {
         writes: true,
         confirmedByUser: true,

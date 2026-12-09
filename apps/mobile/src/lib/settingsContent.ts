@@ -7,7 +7,7 @@
  *
  * Product UI: keep screens clean — put explanations here, not as in-app
  * commentary on feature screens. Use `lib/theme.ts` colors everywhere.
- * Home CTAs: HomeAsset → View Assets → Add or Update an Asset →
+ * Home CTAs: HomeAsset → View Home → Add or Update an Asset →
  * Notifications → Settings. Contractors live under Settings.
  * Suggest-from-permits is not a primary CTA.
  * HomeAsset is homeowner-only — no contractor face in the app.
@@ -23,7 +23,7 @@ export type ContentSection = {
 export const HOW_TO_USE_SECTIONS: ContentSection[] = [
   {
     title: "Home",
-    body: "Shows your current home name and five actions: HomeAsset (primary), View Assets, Add or Update an Asset, Notifications, and Settings. Switch homes by tapping the home name when you have more than one. Contractors are under Settings. From any other screen, tap Home (orange, top right) to return here.",
+    body: "Shows your current home name and five actions: HomeAsset (primary), View Home, Add or Update an Asset, Notifications, and Settings. Switch homes by tapping the home name when you have more than one. Contractors are under Settings. From any other screen, tap Home (orange, top right) to return here.",
   },
   {
     title: "Homes",
@@ -31,15 +31,15 @@ export const HOW_TO_USE_SECTIONS: ContentSection[] = [
   },
   {
     title: "HomeAsset",
-    body: "Talk or Text — type what you want to do or attach a voice note. HomeAsset is the steering wheel for this home’s ledger (do, find, draft): equipment, manuals, maintenance reminders and schedule from what you saved, recalls. Reminder questions list this home’s upcoming reminders and related service fields — they do not invent tasks or open manuals. How-to / manual questions still use your saved manuals. To draft an asset from a phone photo, retailer purchase screenshot, order email, or invoice PDF, use Draft from photo or screenshot / Draft from order email or PDF here, or Add or Update an Asset on Home — HomeAsset formats the draft and waits for your confirm. It is not a general coding or chat assistant and has no AI persona name. Fair-use limits apply: about 10 asks per minute and 40 per day per signed-in account, enforced on the server. Asking never writes the ledger. Product how-to lives in Settings → How to use. For app or account help (sign-in, Settings, notifications, getting unstuck), use Settings → Support instead.",
+    body: "Talk or Text — type what you want to do or attach a voice note. HomeAsset is the steering wheel for this home’s ledger (do, find, draft): equipment, quiet home facts (paint, floors, and similar), manuals, maintenance reminders and schedule from what you saved, recalls. Ask/find is the primary way to retrieve what you saved — browsing can bury items under filters. Reminder questions list this home’s upcoming reminders and related service fields — they do not invent tasks or open manuals. How-to / manual questions use your saved manuals and home facts. To save a quiet home fact (for example paint color from a lid photo), use Save a home fact — HomeAsset formats a draft and waits for your confirm. To draft an asset from a phone photo, retailer purchase screenshot, order email, or invoice PDF, use Draft from photo or screenshot / Draft from order email or PDF here, or Add or Update an Asset on Home — HomeAsset formats the draft and waits for your confirm. It is not a general coding or chat assistant and has no AI persona name. Fair-use limits apply: about 10 asks per minute and 40 per day per signed-in account, enforced on the server. Asking never writes the ledger. Product how-to lives in Settings → How to use. For app or account help (sign-in, Settings, notifications, getting unstuck), use Settings → Support instead.",
   },
   {
     title: "Support",
     body: "Settings → Support. Warm help for the HomeAsset app and your account — acknowledge what’s frustrating, give clear next steps, and offer a path for a person when you’re still stuck. Separate from the HomeAsset ledger entry. Signed-in only; fair-use caps about 8 messages per minute and 25 per day (server-enforced, separate from HomeAsset). Support never invents account facts or changes your ledger.",
   },
   {
-    title: "View Assets",
-    body: "See equipment and installs for this home. Search by name, category, model, and more. Tap a category chip (for example HVAC) to show only those assets, or turn on Group by category to section the list — each category is a dropdown you tap to expand or collapse (first group opens by default). Long-press a category chip to rename it for this whole home (updates every asset that used the old name — only after you save the new name). Use + to add by hand, or open Add or Update an Asset from Home. Tap an asset to open its record — Documents (photos, files, Find manuals & warranty) stay on that screen in both view and Edit. On the asset, tap the category line to open Edit and change it, or long-press a category chip while editing to rename it across the home. On Installer / vendor you can pick a past pro or type a new name; saving keeps Past contractors in sync. On each record you can set Last serviced and, when a pro certified the work, Confirmed by contractor with their name (home-sale / report confidence). Approving an invite-link draft can fill those from the submission — still only after you approve. Recalls and reminders are on the record too. Categories and document types are your own words for this home — type what fits; once you use a value, it stays available to reuse here (not a fixed pre-list).",
+    title: "View Home",
+    body: "Browse this home’s ledger: quiet filter All / Assets / Home facts. Assets are equipment and installs; home facts are quiet memory (paint color, when floors were refinished, and similar) — not fake assets. Search works across what the filter shows. For assets: tap a category chip to narrow, or Group by category; long-press a category chip to rename it for this whole home (only after you save). Use + to add an asset by hand, or (on Home facts) to save a home fact draft. Tap a row to open it. On an asset: Documents, Find manuals & warranty, Installer / vendor, Last serviced, Confirmed by contractor, recalls, and reminders. Categories, document types, and home-fact topics are your own words for this home — type what fits; once you use a value, it stays available to reuse. Finding something is still easiest through HomeAsset Ask — browse can bury items under filters.",
   },
   {
     title: "Add or Update an Asset",
@@ -74,11 +74,11 @@ export const PRIVACY_SECTIONS: ContentSection[] = [
   },
   {
     title: "Approve before official",
-    body: "HomeAsset drafts (scan a picture, order email / PDF purchase intake, PDF upload, free-text format, photo/email/invoice intake, suggested manuals/spec sheets/warranty docs, and similar helpers) wait for your review. When you confirm a purchase draft, the source email or PDF can be stored on that asset as a receipt — only after you confirm. Approved suggested manuals and warranty PDFs are stored as real files in this home’s vault when the source is downloadable — web pages that are not files, and manufacturer sites that block the download, are refused with a clear message (not saved as nested links). Warranty-term hints from search also wait for your confirm before writing the asset. Renaming a category updates that name across this home only after you save the new name. Contractor invite-link submissions — voice, photos, and text that HomeAsset formats — also wait for your approve / edit / decline. Contact details a pro adds on the invite form enter your Past contractors directory only after you approve. Nothing is auto-added as official without your confirm.",
+    body: "HomeAsset drafts (home facts from talk/text/photo, scan a picture, order email / PDF purchase intake, PDF upload, free-text format, photo/email/invoice intake, suggested manuals/spec sheets/warranty docs, and similar helpers) wait for your review. When you confirm a purchase draft, the source email or PDF can be stored on that asset as a receipt — only after you confirm. Approved suggested manuals and warranty PDFs are stored as real files in this home’s vault when the source is downloadable — web pages that are not files, and manufacturer sites that block the download, are refused with a clear message (not saved as nested links). Warranty-term hints from search also wait for your confirm before writing the asset. Renaming a category updates that name across this home only after you save the new name. Contractor invite-link submissions — voice, photos, and text that HomeAsset formats — also wait for your approve / edit / decline. Contact details a pro adds on the invite form enter your Past contractors directory only after you approve. Nothing is auto-added as official without your confirm.",
   },
   {
     title: "Signed-in and home-scoped",
-    body: "You must be signed in. Assets, documents, reminders, and most tools stay on the home you selected — they do not mix with other addresses.",
+    body: "You must be signed in. Assets, home facts, documents, reminders, and most tools stay on the home you selected — they do not mix with other addresses.",
   },
   {
     title: "Least data shared",
@@ -94,7 +94,7 @@ export const PRIVACY_SECTIONS: ContentSection[] = [
   },
   {
     title: "AI and your data",
-    body: "How-to answers use manuals and facts already on the home when possible. Asset intake and scans create drafts only. When you attach a photo, retailer purchase screenshot, order email text, or PDF for Add or update, that content is sent to the server AI helper so it can read product and purchase fields — it is not auto-saved as an official document until you confirm (you can choose to attach the source as a receipt then). AI keys live on the server, never on the phone. Asking how-to does not write the ledger; add/update and scan wait for your confirm. HomeAsset stays on home help (ledger, equipment, manuals, maintenance, recalls, intake) — not coding projects or unrelated chat. Support (Settings → Support) uses the same server AI keys for app/account help only — it does not invent account facts or change settings or the ledger.",
+    body: "How-to answers use manuals, home facts, and other records already on the home when possible. Asset and home-fact intake create drafts only. When you attach a photo (paint lid, equipment label), retailer purchase screenshot, order email text, or PDF, that content is sent to the server AI helper so it can format a draft — it is not auto-saved as official until you confirm. AI keys live on the server, never on the phone. Asking how-to does not write the ledger; add/update, home-fact save, and scan wait for your confirm. HomeAsset stays on home help (ledger, equipment, home facts, manuals, maintenance, recalls, intake) — not coding projects or unrelated chat. Support (Settings → Support) uses the same server AI keys for app/account help only — it does not invent account facts or change settings or the ledger.",
   },
   {
     title: "HomeAsset limits",

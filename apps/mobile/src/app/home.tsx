@@ -16,7 +16,7 @@ import { colors } from "@/lib/theme";
 /**
  * Lived-in homeowner home (craft, not SaaS):
  * soft atmosphere + home name + HomeAsset primary entry + quiet rows.
- * HomeAsset → View Assets → Add or Update an Asset → Notifications → Settings.
+ * HomeAsset → View Home → Add or Update an Asset → Notifications → Settings.
  * Contractors live under Settings. No contractor face / mode.
  */
 export default function HomeShellScreen() {
@@ -133,7 +133,7 @@ export default function HomeShellScreen() {
 
                 <View style={styles.rowList}>
                   <QuietRow
-                    label="View Assets"
+                    label="View Home"
                     icon={<HomeGlyph />}
                     onPress={() => router.push("/assets")}
                   />

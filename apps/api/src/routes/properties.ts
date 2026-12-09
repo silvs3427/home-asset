@@ -13,6 +13,7 @@ import { requireAuth, type AuthVariables } from "../middleware/requireAuth.js";
 import { aiRoutes } from "./ai.js";
 import { assetRoutes } from "./assets.js";
 import { documentRoutes } from "./documents.js";
+import { homeFactRoutes } from "./homeFacts.js";
 import { labelRoutes } from "./labels.js";
 import { recallRoutes } from "./recalls.js";
 import { reminderRoutes } from "./reminders.js";
@@ -132,6 +133,7 @@ propertyRoutes.get("/:id/export", (c) => {
 // Nested under property so the URL itself encodes the home boundary.
 // Auth already applied above; asset/document/reminder/recall/AI handlers re-check ownership.
 propertyRoutes.route("/:propertyId/assets", assetRoutes);
+propertyRoutes.route("/:propertyId/home-facts", homeFactRoutes);
 propertyRoutes.route("/:propertyId/documents", documentRoutes);
 propertyRoutes.route("/:propertyId/labels", labelRoutes);
 propertyRoutes.route("/:propertyId/reminders", reminderRoutes);

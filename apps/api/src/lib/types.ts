@@ -215,6 +215,50 @@ export function formatPropertyAddress(property: PublicProperty | PropertyRecord)
   return `${street}, ${property.city}, ${property.region} ${property.postalCode}, ${property.country}`;
 }
 
+/**
+ * Quiet home memory (paint, floors, codes) — home-scoped, not equipment.
+ */
+export type HomeFactRecord = {
+  id: string;
+  propertyId: string;
+  topic: string;
+  value: string;
+  location: string | null;
+  notes: string | null;
+  provenance: AssetProvenance;
+  sourceDocumentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PublicHomeFact = {
+  id: string;
+  propertyId: string;
+  topic: string;
+  value: string;
+  location: string | null;
+  notes: string | null;
+  provenance: AssetProvenance;
+  sourceDocumentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function toPublicHomeFact(fact: HomeFactRecord): PublicHomeFact {
+  return {
+    id: fact.id,
+    propertyId: fact.propertyId,
+    topic: fact.topic,
+    value: fact.value,
+    location: fact.location,
+    notes: fact.notes,
+    provenance: fact.provenance,
+    sourceDocumentId: fact.sourceDocumentId,
+    createdAt: fact.createdAt,
+    updatedAt: fact.updatedAt,
+  };
+}
+
 export function toPublicAsset(asset: AssetRecord): PublicAsset {
   return {
     id: asset.id,

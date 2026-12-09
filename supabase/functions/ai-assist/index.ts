@@ -95,6 +95,7 @@ const RequestSchema = z
       "contractor-format",
       "email-intake",
       "asset-intake",
+      "fact-intake",
       "suggest-manuals",
       "fetch-manual",
       "permits-suggest",
@@ -237,6 +238,7 @@ Deno.serve(async (req) => {
       "contractor-format",
       "email-intake",
       "asset-intake",
+      "fact-intake",
       "suggest-manuals",
       "fetch-manual",
       "permits-suggest",
@@ -302,7 +304,7 @@ Deno.serve(async (req) => {
     if (!topic.allowed) {
       return errorResponse(422, "off_topic", topic.message);
     }
-  } else if (body.action === "asset-intake") {
+  } else if (body.action === "asset-intake" || body.action === "fact-intake") {
     const topic = assessAskHomeAssetTopic(
       [body.hint, body.text].filter(Boolean).join("\n"),
     );
@@ -534,6 +536,74 @@ Deno.serve(async (req) => {
           },
           aiMode: email.mode,
           rawEmailText: body.emailText.trim(),
+        });
+      }
+
+      case "fact-intake": {
+        if (!body.propertyId) {
+          return errorResponse(
+            400,
+            "invalid_request_body",
+            "propertyId required",
+          );
+        }
+        const sourceKind =
+          body.sourceKind === "photo" || body.sourceKind === "notes"
+            ? body.sourceKind
+            : body.imageBase64
+              ? "photo"
+              : "notes";
+        const intakeText = (body.text ?? body.emailText ?? "").trim();
+        const intakeHint = (body.hint ?? "").trim();
+        const intakeFilename = (body.filename ?? "").trim();
+        const rawMedia = body.imageBase64?.trim() || "";
+        const mediaBase64 = rawMedia
+          ? normalizeBase64Payload(rawMedia)
+          : null;
+        const mediaMimeType = normalizeIntakeMime(body.mediaMimeType);
+        if (mediaBase64 && !mediaMimeType) {
+          return errorResponse(
+            400,
+            "invalid_request_body",
+            "mediaMimeType required with imageBase64 (image/* or application/pdf)",
+          );
+        }
+        if (
+          !intakeText &&
+          !intakeHint &&
+          !intakeFilename &&
+          !mediaBase64
+        ) {
+          return errorResponse(
+            400,
+            "invalid_request_body",
+            "Provide a photo attachment, filename, hint, or pasted text",
+          );
+        }
+        await assertPropertyOwned(supabase, body.propertyId, user.id);
+        const intake = await formatFactIntake({
+          sourceKind,
+          text: intakeText || null,
+          hint: intakeHint || null,
+          filename: intakeFilename || null,
+          mediaBase64,
+          mediaMimeType,
+          live,
+        });
+        const draftId = crypto.randomUUID();
+        return jsonResponse({
+          draft: {
+            draftId,
+            mode: intake.mode,
+            sourceKind,
+            identificationLabel: intake.identificationLabel,
+            confidence: intake.confidence,
+            suggestedFact: intake.suggestedFact,
+            missingFields: intake.missingFields,
+            expiresAt: new Date(Date.now() + DRAFT_TTL_MS).toISOString(),
+            privacy: intake.privacy,
+          },
+          aiMode: intake.mode,
         });
       }
 
@@ -2479,6 +2549,182 @@ function scoreText(haystack: string, question: string): number {
   return hits / words.length;
 }
 
+const FACT_INTAKE_SYSTEM =
+  "You format quiet home memory for HomeAsset (not equipment assets). " +
+  "Return JSON only: {identificationLabel:string, confidence:number, " +
+  "suggestedFact:{topic,value,location,notes}, missingFields:string[]}. " +
+  "Examples: paint color per room, when floors were refinished, Wi-Fi notes. " +
+  "topic is a short reusable label (e.g. Living room paint). value is the fact. " +
+  "location is a room/area or null. Fill only facts grounded in the input or attached media (paint lid photo, etc.). " +
+  "Do not invent brand names or dates. missingFields = keys still unknown.";
+
+async function formatFactIntake(input: {
+  sourceKind: "photo" | "notes";
+  text: string | null;
+  hint: string | null;
+  filename: string | null;
+  mediaBase64: string | null;
+  mediaMimeType: string | null;
+  live: LiveConfig;
+}) {
+  const privacy = {
+    writes: false as const,
+    confirmRequired: true as const,
+    note: "Draft only. Nothing is official until you confirm this home fact.",
+  };
+  const query = [input.hint, input.filename, input.text]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const hasMedia = Boolean(input.mediaBase64 && input.mediaMimeType);
+
+  if (input.live.mode === "live") {
+    try {
+      const mediaNote = hasMedia
+        ? `mediaAttached=true mime=${input.mediaMimeType} (read paint lid / label / handwritten note carefully)`
+        : "mediaAttached=false";
+      const content = await chatJsonText({
+        live: input.live,
+        system: FACT_INTAKE_SYSTEM,
+        user:
+          `sourceKind=${input.sourceKind}\n${mediaNote}\ninput:\n${
+            query || "(see attached media)"
+          }`,
+        media: hasMedia
+          ? {
+              mimeType: input.mediaMimeType!,
+              base64: input.mediaBase64!,
+            }
+          : null,
+      });
+      const jsonMatch = content?.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as {
+          identificationLabel?: string;
+          confidence?: number;
+          suggestedFact?: {
+            topic?: string;
+            value?: string;
+            location?: string | null;
+            notes?: string | null;
+          };
+          missingFields?: unknown;
+        };
+        const topic =
+          String(parsed.suggestedFact?.topic ?? "Home fact")
+            .trim()
+            .slice(0, 80) || "Home fact";
+        const value =
+          String(parsed.suggestedFact?.value ?? "")
+            .trim()
+            .slice(0, 500) ||
+          query.slice(0, 500) ||
+          "See attached";
+        const location = nullableTrim(parsed.suggestedFact?.location, 200);
+        const notes = nullableTrim(parsed.suggestedFact?.notes, 2000);
+        const missingFields = Array.isArray(parsed.missingFields)
+          ? parsed.missingFields.map((f) => String(f)).slice(0, 8)
+          : [];
+        return {
+          mode: "live" as const,
+          identificationLabel:
+            String(parsed.identificationLabel ?? topic).trim().slice(0, 120) ||
+            topic,
+          confidence:
+            typeof parsed.confidence === "number"
+              ? Math.max(0, Math.min(1, parsed.confidence))
+              : 0.55,
+          suggestedFact: { topic, value, location, notes },
+          missingFields,
+          privacy,
+        };
+      }
+    } catch (err) {
+      console.warn(
+        JSON.stringify({
+          msg: "fact_intake_live_fallback_mock",
+          detail: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+  }
+
+  return mockFormatFactIntake({
+    sourceKind: input.sourceKind,
+    query,
+    privacy,
+  });
+}
+
+function mockFormatFactIntake(input: {
+  sourceKind: "photo" | "notes";
+  query: string;
+  privacy: {
+    writes: false;
+    confirmRequired: true;
+    note: string;
+  };
+}) {
+  const lower = input.query.toLowerCase();
+  let topic = "Home fact";
+  let value = input.query.slice(0, 500) || "See attached";
+  let location: string | null = null;
+  const notes =
+    input.sourceKind === "photo"
+      ? "Drafted from photo — confirm before saving."
+      : "Drafted from notes — confirm before saving.";
+
+  const roomMatch = lower.match(
+    /\b(living room|dining room|family room|master bedroom|bedroom|kitchen|bathroom|bath|hallway|foyer|basement|attic|garage|office|nursery|laundry)\b/,
+  );
+  if (roomMatch) {
+    location = roomMatch[1]
+      .split(/\s+/)
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(" ");
+  }
+
+  if (
+    /\bpaint\b/.test(lower) ||
+    /\bbenjamin moore\b|\bsherwin.?williams\b|\bbehr\b/.test(lower)
+  ) {
+    topic = location ? `${location} paint` : "Paint";
+    const color =
+      input.query.match(
+        /\b((?:benjamin moore|sherwin[- ]?williams|behr)\s+[A-Za-z0-9 .#-]+|[A-Z]{0,3}-?\d{1,4}[A-Za-z]?)\b/i,
+      )?.[1] ??
+      input.query.match(/\b(paint(?:\s+color)?(?:\s+is)?\s+)([^,.]+)/i)?.[2] ??
+      null;
+    value = color?.trim().slice(0, 500) || value;
+  } else if (/\bfloor|refinish|hardwood|carpet|tile\b/.test(lower)) {
+    topic = location ? `${location} floors` : "Floors";
+  } else if (/\bwifi|wi-?fi|password|network\b/.test(lower)) {
+    topic = "Wi-Fi";
+  } else if (input.query.length >= 3) {
+    topic = input.query.split(/[.\n]/)[0]?.trim().slice(0, 80) || topic;
+  }
+
+  const missingFields: string[] = [];
+  if (!value || value === "See attached") missingFields.push("value");
+  if (!location && /\broom\b|\bpaint\b|\bfloor\b/.test(lower)) {
+    missingFields.push("location");
+  }
+
+  return {
+    mode: "mock" as const,
+    identificationLabel: topic,
+    confidence: missingFields.length === 0 ? 0.7 : 0.4,
+    suggestedFact: {
+      topic: topic.slice(0, 80),
+      value: value.slice(0, 500),
+      location,
+      notes,
+    },
+    missingFields,
+    privacy: input.privacy,
+  };
+}
+
 /**
  * Reminder / schedule asks vs manuals how-to.
  * Keep in sync with apps/api/src/lib/ai/reminderSchedule.ts.
@@ -2597,11 +2843,37 @@ async function answerHowTo(input: {
   }
 
   const citations: Array<{
-    kind: "document" | "asset" | "catalog" | "reminder";
+    kind: "document" | "asset" | "catalog" | "reminder" | "home_fact";
     id: string;
     title: string;
   }> = [];
   const snippets: string[] = [];
+
+  if (!input.assetId) {
+    const { data: facts, error: factError } = await input.supabase
+      .from("home_facts")
+      .select("id, topic, value, location, notes")
+      .eq("property_id", input.propertyId);
+    if (factError) throw new Error(factError.message);
+    for (const fact of facts ?? []) {
+      const blurb = [
+        `Home fact: ${fact.topic}`,
+        `Value: ${fact.value}`,
+        fact.location ? `Location: ${fact.location}` : null,
+        fact.notes ? `Notes: ${fact.notes}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
+      if (scoreText(blurb, input.question) > 0) {
+        snippets.push(blurb);
+        citations.push({
+          kind: "home_fact",
+          id: String(fact.id),
+          title: String(fact.topic),
+        });
+      }
+    }
+  }
 
   let assetQuery = input.supabase
     .from("assets")
@@ -2707,8 +2979,8 @@ async function answerHowTo(input: {
       mode: input.mode,
       grounded: false,
       answer:
-        "I don’t have enough saved manuals or home records to answer that safely. " +
-        "Scan the product and confirm storing its manuals, or attach a manual photo, then ask again.",
+        "I don’t have enough saved manuals, home facts, or home records to answer that safely. " +
+        "Save a home fact (paint, floors, …) or scan a product and confirm its manuals, then ask again.",
       citations: [],
       privacy: { writes: false, note: "How-to answers never change your ledger." },
     };
@@ -2718,7 +2990,7 @@ async function answerHowTo(input: {
     mode: input.mode,
     grounded: true,
     answer: [
-      "Based on your home records and stored / catalog manuals:",
+      "Based on your home records, home facts, and stored / catalog manuals:",
       "",
       ...snippets.slice(0, 6),
       "",

@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { getDb } from "../db/client.js";
 import { getPropertyForUser } from "./properties.js";
 
-export type PropertyLabelKind = "asset_category" | "document_type";
+export type PropertyLabelKind =
+  | "asset_category"
+  | "document_type"
+  | "home_fact_topic";
 
 export type PropertyLabelRecord = {
   id: string;
@@ -16,6 +19,7 @@ export type PropertyLabelRecord = {
 const KINDS = new Set<PropertyLabelKind>([
   "asset_category",
   "document_type",
+  "home_fact_topic",
 ]);
 
 /** Trim, collapse spaces, cap length — open labels, not rigid enums. */
@@ -140,6 +144,7 @@ export type RenamePropertyLabelResult = {
   label: PropertyLabelRecord;
   updatedAssets: number;
   updatedDocuments: number;
+  updatedHomeFacts: number;
 };
 
 /**
@@ -201,6 +206,7 @@ export function renamePropertyLabel(
 
   let updatedAssets = 0;
   let updatedDocuments = 0;
+  let updatedHomeFacts = 0;
   if (kind === "asset_category") {
     const info = db
       .prepare(
@@ -210,7 +216,7 @@ export function renamePropertyLabel(
       )
       .run(newValue, now, propertyId, oldKey);
     updatedAssets = Number(info.changes ?? 0);
-  } else {
+  } else if (kind === "document_type") {
     const info = db
       .prepare(
         `UPDATE documents
@@ -219,6 +225,15 @@ export function renamePropertyLabel(
       )
       .run(newValue, now, propertyId, oldKey);
     updatedDocuments = Number(info.changes ?? 0);
+  } else {
+    const info = db
+      .prepare(
+        `UPDATE home_facts
+         SET topic = ?, updated_at = ?
+         WHERE property_id = ? AND lower(trim(topic)) = ?`,
+      )
+      .run(newValue, now, propertyId, oldKey);
+    updatedHomeFacts = Number(info.changes ?? 0);
   }
 
   let label: PropertyLabelRecord;
@@ -282,7 +297,7 @@ export function renamePropertyLabel(
     }
   }
 
-  return { label, updatedAssets, updatedDocuments };
+  return { label, updatedAssets, updatedDocuments, updatedHomeFacts };
 }
 
 function assertPropertyOwned(propertyId: string, ownerUserId: string): void {

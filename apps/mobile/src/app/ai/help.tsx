@@ -124,6 +124,20 @@ export default function HomeAssetEntryScreen() {
               accessibilityRole="button"
               disabled={busy}
               onPress={() => {
+                router.push("/ai/fact-intake");
+              }}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                pressed && styles.pressed,
+                busy && styles.disabled,
+              ]}
+            >
+              <Text style={styles.secondaryLabel}>Save a home fact</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => {
                 router.push("/ai/asset-intake");
               }}
               style={({ pressed }) => [

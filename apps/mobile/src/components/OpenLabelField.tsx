@@ -39,9 +39,9 @@ type Props = {
 };
 
 function displayLabel(kind: PropertyLabelKind, value: string): string {
-  return kind === "asset_category"
-    ? categoryLabel(value)
-    : documentTypeLabel(value);
+  if (kind === "asset_category") return categoryLabel(value);
+  if (kind === "document_type") return documentTypeLabel(value);
+  return value;
 }
 
 /**

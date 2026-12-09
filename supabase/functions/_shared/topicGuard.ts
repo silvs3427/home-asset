@@ -9,7 +9,7 @@ export const OFF_TOPIC_MESSAGE =
 
 export const HOME_SCOPE_SYSTEM_BLURB =
   "Help the homeowner with their HomeAsset home ledger only — no AI persona name. " +
-  "Help with home equipment, manuals, maintenance, recalls, warranties, contractor work notes, and asset intake. " +
+  "Help with home equipment, home facts (paint, floors, quiet home memory), manuals, maintenance, recalls, warranties, contractor work notes, and asset/fact intake. " +
   "Refuse coding projects, software engineering, homework, and general chat unrelated to the home. " +
   "If the request is off-topic, reply with a short refusal that HomeAsset is for home help only.";
 
@@ -31,7 +31,7 @@ const GENERAL_CHAT_PATTERNS: RegExp[] = [
 
 /** Home-positive tokens that keep borderline text allowed. */
 const HOME_POSITIVE =
-  /\b(home|house|hvac|furnace|roof|generator|appliance|water heater|plumbing|electrical|warranty|manual|recall|maintenance|reminder|reminders|schedule|due|filter|thermostat|contractor|invoice|permit|asset|serial|install|garage|basement|attic|leak|breaker|outlet|smoke detector|carbon monoxide|kids? gear|vehicle|sump|septic|well pump)\b/i;
+  /\b(home|house|hvac|furnace|roof|generator|appliance|water heater|plumbing|electrical|warranty|manual|recall|maintenance|reminder|reminders|schedule|due|filter|thermostat|contractor|invoice|permit|asset|serial|install|garage|basement|attic|leak|breaker|outlet|smoke detector|carbon monoxide|kids? gear|vehicle|sump|septic|well pump|paint|floor|refinish|wifi|wi-?fi|room|living room|bedroom|kitchen|bathroom|home fact)\b/i;
 
 export type TopicGuardResult =
   | { allowed: true }
